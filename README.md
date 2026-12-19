@@ -26,11 +26,10 @@ XQReplyProbe 是一个非官方的 iOS 微信 AI 回复建议插件。它按会�
 ## GitHub Actions
 
 - **公开 CI**：推送、Pull Request 或手动运行时，在 macOS runner 上执行测试并构建无密钥的 `.dylib`。产物在对应运行的 Artifacts 中，不会自动创建 Release。
+- **公开测试预发布**：在 **Settings → Environments → `public-test-build` → Environment secrets** 添加 `QINIU_TEST_API_KEY` 和 `ANTDIGITAL_TEST_API_KEY`。只填愿意公开、可轮换且限额的测试 Key。在默认分支手动运行 **Public test release**，勾选确认后创建 `v<版本>-test` 预发布，附源码包、动态库和校验值。源码不含 Key，动态库里的测试 Key 可被提取。
 - **私有 Release**：在单独的私有仓库里，到 **Settings → Environments → `private-build` → Environment secrets** 添加 `QINIU_API_KEY` 和 `ANTDIGITAL_API_KEY`，不要放到普通 Variables。在默认分支手动运行 **Private release with built-in keys**，两个 Key 都必填。建议将环境限制在默认分支，并在 GitHub 套餐支持时开启审批。
-- 版本号取自 `Sources/ReplyProbe.m`，同名 tag 已存在时停止，不覆盖。Release 附上 `XQReplyProbe-<版本>-source.zip`、`XQReplyProbe.dylib` 和 `RELEASE-SHA256.txt`。源码是白名单导出，不含密钥；动态库含可提取的 Key。**保持发行仓库私有，只允许可信成员读取。不要改成公开仓库，也不要转发二进制到公开 Release。** 曾对外分享的 Key 应轮换。
+- 版本号取自 `Sources/ReplyProbe.m`，同名 tag 已存在时停止，不覆盖。Release 附上 `XQReplyProbe-<版本>-source.zip`、`XQReplyProbe.dylib` 和 `RELEASE-SHA256.txt`。源码是白名单导出，不含密钥。不要把含私有 Key 的动态库转发到公开 Release。
 
-## 参考与发布状态
+## 参考
 
 风格和判断协议参考 [JEV Jarvis](https://github.com/jev-chat/jev-chat-jarvis-ios)。本地筛选参考 [LaMP](https://aclanthology.org/2024.acl-long.399/) 的检索式个性化思路，没有引入外部模型权重或检索服务。
-
-这是发布前源码预览。维护者需确认本项目许可证、第三方复用内容的授权及署名要求后，再发布到公开仓库；本预览未授予开源许可。

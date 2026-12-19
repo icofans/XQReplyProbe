@@ -1,0 +1,41 @@
+name: Public test release
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_test_keys_are_public:
+        description: 'I understand anyone can extract the embedded test keys from the release'
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: public-test-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ inputs.confirm_test_keys_are_public && github.event.repository.visibility == 'public' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch' }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    environment: public-test-build
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run local tests
+        run: bash Scripts/test.sh
+      - name: Build with public test credentials
+        env:
+          QINIU_API_KEY: ${{ secrets.QINIU_TEST_API_KEY }}
+          ANTDIGITAL_API_KEY: ${{ secrets.ANTDIGITAL_TEST_API_KEY }}
+          RP_REQUIRE_QINIU: '1'
+          RP_REQUIRE_ANTDIGITAL: '1'
+        run: bash build.sh --private
+      - name: Publish public test prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash Scripts/publish_release.sh --public-test
