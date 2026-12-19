@@ -1,0 +1,10 @@
+/builtin.env
+/.env
+/.env.*
+!/builtin.env.example
+/dist/
+/RELEASE_NOTES.local.md
+.DS_Store
+__pycache__/
+*.dylib
+*.zip
