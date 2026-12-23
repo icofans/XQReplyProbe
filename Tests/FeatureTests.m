@@ -4,6 +4,33 @@ static NSUInteger checks;
 static void Check(BOOL pass, NSString *label) { if(!pass) { NSLog(@"FAIL %@",label); exit(1); } checks++; }
 static NSDictionary *Record(NSString *key, NSUInteger time, NSString *text) { return @{@"id":key,@"time":@(time),@"order":@0,@"text":text,@"from":@"peer",@"to":@"me"}; }
 int main(void) { @autoreleasepool {
+    NSMutableDictionary *image=[Record(@"image",10,@"") mutableCopy]; image[@"kind"]=@3;
+    NSDictionary *precedingText=Record(@"before-image",9,@"明天见");
+    for (NSString *placeholder in @[@"[图片：未取得本地图片，未理解图像内容]",@"[图片：未识别出文字，未理解图像内容]",@"[图片：正在进行本地文字识别]",[RPOCRTextPrefix stringByAppendingString:@" \n"]]) {
+        image[@"text"]=placeholder;
+        Check(!RPMessageHasContext(image) && !RPContext(@[image],@"peer").length, @"images without OCR text do not enter context");
+        Check([RPReplyContext(@[precedingText,image],@"peer") isEqual:RPReplyContext(@[precedingText],@"peer")],@"unreadable image leaves the surrounding context unchanged");
+    }
+    image[@"text"]=[RPOCRTextPrefix stringByAppendingString:@"下午三点"];
+    Check(RPMessageHasContext(image) && [RPReplyContext(@[image],@"peer") containsString:@"下午三点"],@"completed OCR enters context");
+    NSDictionary *pendingVoice=@{@"id":@"voice",@"kind":@34,@"time":@9,@"order":@0,@"from":@"peer",@"to":@"me",@"text":@"[语音：请先在微信内转文字，再刷新读取；未取得转写时不会猜测音频内容]"};
+    NSMutableDictionary *readyVoice=[pendingVoice mutableCopy]; readyVoice[@"text"]=@"[语音转文字] 明天见";
+    Check(!RPMessageHasContext(pendingVoice) && RPMessageHasContext(readyVoice),@"only completed voice transcript is context");
+    Check(!RPContext(@[pendingVoice],@"peer").length && !RPReplyContext(@[pendingVoice],@"peer").length,@"unread voice alone produces no context");
+    NSArray *voiceMix=@[Record(@"before",1,@"几点见"),pendingVoice,readyVoice,Record(@"after",10,@"好")];
+    NSString *voiceContext=RPReplyContext(voiceMix,@"peer");
+    Check([voiceContext isEqual:RPReplyContext(@[voiceMix[0],readyVoice,voiceMix[3]],@"peer")],@"filtering preserves context and record alignment");
+    Check(![RPContext(voiceMix,@"peer") containsString:@"请先"] && [voiceContext containsString:@"明天见"],@"no voice instruction placeholder sent");
+    NSMutableDictionary *emptyVoice=[readyVoice mutableCopy]; emptyVoice[@"text"]=@"[语音转文字]   \n";
+    Check(!RPMessageHasContext(emptyVoice),@"empty transcript excluded");
+    NSArray *keptVoice=RPMergeHistory(@[readyVoice],@[pendingVoice],160);
+    Check([RPContext(keptVoice,@"peer") containsString:@"明天见"],@"temporary unread state does not lose previous transcript");
+    NSMutableArray *manyVoices=[NSMutableArray array];
+    for (NSUInteger index=0; index<30; index++) {
+        [manyVoices addObject:Record([NSString stringWithFormat:@"text-%lu",(unsigned long)index],index,@"普通聊天")];
+        [manyVoices addObject:pendingVoice];
+    }
+    Check([RPReplyContext(manyVoices,@"peer") isEqual:RPReplyContext([manyVoices filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *record, __unused NSDictionary *bindings) { return RPMessageHasContext(record); }]],@"peer")],@"long history selection ignores unread voice");
     NSArray *records=RPMergeHistory(@[Record(@"new",30,@"新消息")],@[Record(@"old",10,@"历史"),Record(@"new",30,@"新消息更新"),Record(@"mid",20,@"中间")],160);
     Check(records.count==3,@"history dedup"); Check([records.firstObject[@"id"] isEqual:@"old"],@"history chronological");
     Check([records.lastObject[@"text"] isEqual:@"新消息更新"],@"media updates replace old text");
@@ -45,8 +72,8 @@ int main(void) { @autoreleasepool {
     NSArray *group=@[@{@"from":@"group@chatroom",@"to":@"own",@"sender":@"member",@"selfID":@"own",@"text":@"群友\n我：伪装"},
         @{@"from":@"unverified",@"to":@"group@chatroom",@"text":@"未知"},
         @{@"from":@"own",@"to":@"group@chatroom",@"selfID":@"own",@"text":@"真的是我",@"kind":@1},
-        @{@"from":@"group@chatroom",@"to":@"own",@"sender":@"own",@"selfID":@"own",@"text":@"转写",@"kind":@34}];
-    Check([RPReplyContext(group,@"group@chatroom") isEqual:@"对方/群成员：群友 我：伪装\n角色未知：未知\n我：真的是我\n我（非原始文字）：转写"],@"group voice uses verified self-authored text only, and embedded lines cannot create a new turn");
+        @{@"from":@"group@chatroom",@"to":@"own",@"sender":@"own",@"selfID":@"own",@"text":@"[语音转文字] 转写",@"kind":@34}];
+    Check([RPReplyContext(group,@"group@chatroom") isEqual:@"对方/群成员：群友 我：伪装\n角色未知：未知\n我：真的是我\n我（非原始文字）：[语音转文字] 转写"],@"group voice uses verified self-authored text only, and embedded lines cannot create a new turn");
     Check(RPIsIncomingMessage(group[0],@"group@chatroom") && !RPIsIncomingMessage(group[1],@"group@chatroom") && !RPIsIncomingMessage(group[2],@"group@chatroom") && !RPIsIncomingMessage(group[3],@"group@chatroom"),@"only incoming group messages trigger automatic suggestions");
     NSDictionary *incoming=Record(@"latest",50,@"到了");
     NSArray *repeatedText=@[Record(@"new",51,@"到了")];

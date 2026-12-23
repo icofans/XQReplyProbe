@@ -1,6 +1,7 @@
 #import "RPFeatures.h"
 #import <NaturalLanguage/NaturalLanguage.h>
 #include <math.h>
+NSString *const RPOCRTextPrefix=@"[图片文字识别，未理解非文字内容] ";
 NSArray<NSDictionary *> *RPMergeHistory(NSArray *old, NSArray *fresh, NSUInteger limit) {
     NSMutableDictionary *map = [NSMutableDictionary dictionary];
     for (NSArray *batch in @[old ?: @[],fresh ?: @[]]) for (NSDictionary *r in batch) {
@@ -17,6 +18,14 @@ NSArray<NSDictionary *> *RPMergeHistory(NSArray *old, NSArray *fresh, NSUInteger
         return result != NSOrderedSame ? result : [(a[@"id"] ?: a[@"text"]) compare:(b[@"id"] ?: b[@"text"])];
     }];
     return sorted.count > limit ? [sorted subarrayWithRange:NSMakeRange(sorted.count-limit,limit)] : sorted;
+}
+BOOL RPMessageHasContext(NSDictionary *record) {
+    NSString *text=record[@"text"];
+    if (![text isKindOfClass:NSString.class] || ![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return NO;
+    NSInteger kind=[record[@"kind"] integerValue];
+    NSString *prefix=kind==3 ? RPOCRTextPrefix : (kind==34 ? @"[语音转文字] " : nil);
+    if (!prefix) return YES;
+    return [text hasPrefix:prefix] && [[text substringFromIndex:prefix.length] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length>0;
 }
 static NSString *RPContextMessageText(NSDictionary *record) {
     NSString *text=record[@"text"] ?: @"";
@@ -48,6 +57,7 @@ static NSArray<NSString *> *RPContextLines(NSArray<NSDictionary *> *records, NSS
     NSMutableArray *lines = [NSMutableArray array]; NSUInteger size = 0;
     // Keep newest message plus a bounded, chronological window of accumulated history.
     for (NSDictionary *r in records.reverseObjectEnumerator) {
+        if (!RPMessageHasContext(r)) continue;
         NSString *role = RPContextRole(r,session);
         NSString *text = RPContextMessageText(r);
         NSString *line = [NSString stringWithFormat:@"%@：%@",role,text];
@@ -93,6 +103,9 @@ static NSString *RPContextDedupKey(NSString *line) {
     return [[line.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsJoinedByString:@""];
 }
 NSString *RPTimedReplyContext(NSArray<NSDictionary *> *records, NSString *session, NSTimeInterval *tokenizerDuration) {
+    records=[records filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *record, __unused NSDictionary *bindings) {
+        return RPMessageHasContext(record);
+    }]];
     NSMutableArray<NSString *> *lines=[RPContextLines(records,session) mutableCopy];
     NSUInteger count=lines.count;
     if (tokenizerDuration) *tokenizerDuration=-1;

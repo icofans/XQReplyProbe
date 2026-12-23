@@ -6,6 +6,7 @@
 #import "RPJevClient.h"
 #import "RPFeatures.h"
 #import "RPMedia.h"
+#import "RPVoice.h"
 #import "RPReplyBar.h"
 #import "RPBuiltinConfig.h"
 
@@ -148,14 +149,18 @@ static NSArray<UITextView *> *RPEditors(UIView *root) {
 }
 
 // Read only messages already held by this chat page. No database access or message hooks.
-static NSDictionary *RPSnapshot(UIViewController *chat) {
+static NSDictionary *RPSnapshot(UIViewController *chat, BOOL allowAutoVoice) {
     if (!chat) return @{@"messages":@[], @"summary":@"未找到聊天页面"};
     NSString *session=RPSession(chat);
+    BOOL autoVoice=session.length && [NSUserDefaults.standardUserDefaults boolForKey:[@"rp.autoVoice." stringByAppendingString:session]];
+    NSMutableArray<NSDictionary *> *voiceCandidates=[NSMutableArray array];
     NSMutableArray *queue = [NSMutableArray arrayWithObject:@{@"object":chat, @"depth":@0}];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
     NSMutableDictionary<NSString *, NSDictionary *> *records = [NSMutableDictionary dictionary];
     NSMutableArray *wraps = [NSMutableArray array];
     NSMapTable *voiceTranscripts = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+    NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *voiceTexts=[NSMutableDictionary dictionary];
+    NSMutableSet *voiceOwners=[NSMutableSet set];
     NSMutableSet *sources = [NSMutableSet set];
     NSUInteger visited = 0;
     while (queue.count && visited++ < 1800) {
@@ -178,21 +183,27 @@ static NSDictionary *RPSnapshot(UIViewController *chat) {
                 id value = RPObjectGetter(object, getter);
                 if (value && value != object) { [children addObject:value]; [sources addObject:[NSString stringWithFormat:@"%@.%@",NSStringFromClass([object class]),getter]]; }
             }
-            for (NSString *key in @[@"m_arrMsgList", @"m_arrMessage", @"m_arrMessages", @"m_messageList", @"m_messages", @"m_arrMessageNodeData", @"m_arrMessageNodeViewModel", @"m_tableView", @"m_viewModel", @"viewModel", @"m_tableViewModel", @"m_chatViewModel", @"m_messageWrap", @"messageWrap", @"m_msgWrap", @"m_oMsgWrap", @"m_msg", @"m_message"]) {
+            for (NSString *key in @[@"m_arrMsgList", @"m_arrMessage", @"m_arrMessages", @"m_messageList", @"m_messages", @"m_arrMessageNodeData", @"m_arrMessageNodeViewModel", @"m_tableView", @"m_viewModel", @"viewModel", @"m_tableViewModel", @"m_chatViewModel", @"m_messageNodeData", @"m_nodeData", @"m_messageWrap", @"messageWrap", @"m_msgWrap", @"m_oMsgWrap", @"m_msg", @"m_message"]) {
                 id value = RPValue(object,key);
                 if (value && value != object && ![value isKindOfClass:NSString.class] && ![value isKindOfClass:NSNumber.class]) {
                     [children addObject:value]; [sources addObject:[NSString stringWithFormat:@"%@.%@",NSStringFromClass([object class]),key]];
                 }
             }
-            id boundVoice=nil;
-            for (id child in children) {
-                if (![NSStringFromClass([child class]) containsString:@"MessageWrap"] || ![RPValue(child,@"m_uiMessageType") isEqual:@34]) continue;
-                if (boundVoice && boundVoice!=child) { boundVoice=nil; break; }
-                boundVoice=child;
-            }
+            id boundVoice=RPVoiceBoundWrap(object);
             if (boundVoice) {
+                [voiceOwners addObject:NSStringFromClass([object class])];
                 NSString *text=RPVoiceTranscript(object);
-                if (text) [voiceTranscripts setObject:text forKey:boundVoice];
+                if (!text && autoVoice && allowAutoVoice && [object isKindOfClass:UIView.class] && [object respondsToSelector:NSSelectorFromString(@"onVoiceTrans:")] &&
+                    ([RPString(boundVoice,@"m_nsFromUsr") isEqual:session] || [RPString(boundVoice,@"m_nsToUsr") isEqual:session]))
+                    [voiceCandidates addObject:@{@"view":object,@"wrap":boundVoice}];
+                if (text) {
+                    [voiceTranscripts setObject:text forKey:boundVoice];
+                    NSString *identity=RPVoiceIdentity(boundVoice);
+                    if (identity) {
+                        if (!voiceTexts[identity]) voiceTexts[identity]=[NSMutableSet set];
+                        [voiceTexts[identity] addObject:text];
+                    }
+                }
             }
             if ([object isKindOfClass:UIViewController.class]) {
                 UIViewController *vc = object;
@@ -212,7 +223,17 @@ static NSDictionary *RPSnapshot(UIViewController *chat) {
         if (session.length && ![from isEqual:session] && ![to isEqual:session]) continue;
         NSInteger kind=[type respondsToSelector:@selector(integerValue)] ? [type integerValue] : 0;
         if (kind == 49) text=RPLinkText(text);
-        else if (kind == 3 || kind == 34) text=[voiceTranscripts objectForKey:object] ?: RPMediaText(object,kind);
+        else if (kind == 34) {
+            NSString *identity=RPVoiceIdentity(object);
+            NSSet *matches=identity ? voiceTexts[identity] : nil;
+            text=RPVoiceTranscript(object) ?: (matches.count==1 ? matches.anyObject : nil);
+            if (!text && !identity) text=[voiceTranscripts objectForKey:object];
+            if (!text) text=RPMediaText(object,kind);
+        }
+        else if (kind == 3) {
+            text=RPMediaText(object,kind);
+            if (!text || !RPMessageHasContext(@{@"kind":@3,@"text":text})) continue;
+        }
         else if (kind != 1) text=nil;
         if (text.length > 4000) text=[text substringToIndex:4000];
         if (text.length && from.length && to.length) {
@@ -223,6 +244,10 @@ static NSDictionary *RPSnapshot(UIViewController *chat) {
             NSString *key = [NSString stringWithFormat:@"%@|%@|%@|%@|%@|%@", from,to,time ?: @0,local ?: @0,server ?: @0,text];
             NSString *identity=[NSString stringWithFormat:@"%@|%@|%@|%@|%@",from,to,time ?: @0,local ?: @0,server ?: @0];
             if (![local respondsToSelector:@selector(unsignedLongLongValue)] || (![local unsignedLongLongValue] && ![server unsignedLongLongValue])) identity=[NSString stringWithFormat:@"%@|%@|%@|%ld|%@",from,to,time ?: @0,(long)kind,rawText];
+            if (kind==34) {
+                key=identity;
+                if ([records[key][@"text"] hasPrefix:@"[语音转文字] "] && ![text hasPrefix:@"[语音转文字] "]) continue;
+            }
             records[key] = @{@"id":identity,@"kind":@(kind),@"text":text, @"from":from, @"to":to,
                 @"sender":RPString(object,@"m_nsRealChatUsr") ?: @"",
                 @"selfID":RPString(object,@"m_nsSelfUsr") ?: RPString(object,@"m_nsMyUsrName") ?: @"",
@@ -240,9 +265,25 @@ static NSDictionary *RPSnapshot(UIViewController *chat) {
         return result == NSOrderedSame ? [a[@"order"] compare:b[@"order"]] : result;
     }];
 
-    return @{@"messages":messages, @"summary":[NSString stringWithFormat:@"检查对象 %lu；支持消息 %lu；排除其他会话 %lu；%@\n探测路径：%@",
+    NSUInteger voiceCount=0, transcriptCount=0;
+    for (NSDictionary *record in messages) if ([record[@"kind"] integerValue]==34) {
+        voiceCount++;
+        if ([record[@"text"] hasPrefix:@"[语音转文字] "]) transcriptCount++;
+    }
+    NSMutableOrderedSet<NSString *> *voiceStates=[NSMutableOrderedSet orderedSet];
+    for (NSDictionary *candidate in voiceCandidates.reverseObjectEnumerator) {
+        NSString *identity=RPVoiceIdentity(candidate[@"wrap"]);
+        if (identity && voiceTexts[identity].count) continue;
+        NSString *state=RPVoiceRequestTranscription(candidate[@"view"],candidate[@"wrap"],chat.view);
+        if (state) [voiceStates addObject:state];
+    }
+    NSString *voiceStatus=!autoVoice ? @"关闭" : (!allowAutoVoice ? @"开启（仅读取，不触发）" : (voiceStates.count ? [voiceStates.array componentsJoinedByString:@"；"] : @"没有可触发的可见语音节点"));
+    return @{@"messages":messages, @"summary":[NSString stringWithFormat:@"检查对象 %lu；支持消息 %lu；排除其他会话 %lu；%@\n语音 %lu 条；已读取转写 %lu 条；未取得 %lu 条\n自动语音转写：%@\n语音绑定类型：%@\n探测路径：%@",
         (unsigned long)visited,(unsigned long)messages.count,(unsigned long)excluded,
         session.length ? @"已按会话标识过滤" : @"会话未知，仅按当前页面归属读取，角色可能未知",
+        (unsigned long)voiceCount,(unsigned long)transcriptCount,(unsigned long)(voiceCount-transcriptCount),
+        voiceStatus,
+        [[voiceOwners.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "],
         [[sources.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]]};
 }
 @interface RPMessagePreview : UIViewController
@@ -462,12 +503,14 @@ static NSString *RPPrivacyDeclaration(void) {
         : @"聊天内容只发往设置中显示的生成服务。";
     return [destination stringByAppendingString:
         @"插件没有自建服务器。开启自动建议后，会先在设备上筛选历史，再按需发送聊天上下文；筛选不调用网络。开启 JEV 后，上下文和候选还会直连你配置的 JEV 接口。\n\n"
-        @"聊天上下文和候选只在内存中临时使用。插件不将它们写入磁盘或日志，图片识别文字和微信已有的语音转写也一样。\n\n"
+        @"聊天上下文和候选只在内存中临时使用。插件不将它们写入磁盘或日志，图片识别文字和微信已有的语音转写也一样。开启自动语音转写时，会调用微信自身的语音转写功能；音频处理是否联网及其留存规则由微信决定。\n\n"
         @"你填写的密钥保存在 iOS 钥匙串。接口服务商如何处理收到的数据，以其隐私政策为准。"];
 }
 
 @interface RPSettings : UITableViewController
 @property(nonatomic, copy) NSString *diagnostics;
+@property(nonatomic, copy) NSString *session;
+@property(nonatomic, strong) UISwitch *autoVoiceTranscription;
 @property(nonatomic, strong) NSArray<UITextField *> *fields;
 @property(nonatomic, strong) UISwitch *judgeEnabled;
 @property(nonatomic, strong) UISegmentedControl *protocolChoice;
@@ -546,6 +589,13 @@ static NSString *RPPrivacyDeclaration(void) {
     self.sourceChoice.selectedSegmentIndex = [d boolForKey:@"rp.useBuiltin"] ? 0 : 1;
     [self.sourceChoice addTarget:self action:@selector(sourceChanged) forControlEvents:UIControlEventValueChanged];
     self.judgeEnabled = [UISwitch new]; self.judgeEnabled.on = [d boolForKey:@"rp.judgeEnabled"] && judgeKey.length > 0;
+    self.autoVoiceTranscription=[UISwitch new];
+    self.autoVoiceTranscription.on=self.session.length && [d boolForKey:[@"rp.autoVoice." stringByAppendingString:self.session]];
+    [self.autoVoiceTranscription addTarget:self action:@selector(autoVoiceChanged:) forControlEvents:UIControlEventValueChanged];
+}
+- (void)autoVoiceChanged:(UISwitch *)sender {
+    if (!self.session.length) { sender.on=NO; return; }
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:[@"rp.autoVoice." stringByAppendingString:self.session]];
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -578,13 +628,13 @@ static NSString *RPPrivacyDeclaration(void) {
 - (NSInteger)numberOfSectionsInTableView:(__unused UITableView *)tableView { return 5; }
 - (NSInteger)tableView:(__unused UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section==1 && self.sourceChoice.selectedSegmentIndex==0) return 5;
-    return [@[@1,@6,@5,@1,@2][section] integerValue];
+    return [@[@2,@6,@5,@1,@2][section] integerValue];
 }
 - (NSString *)tableView:(__unused UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return @[@"使用说明", @"模型服务", @"进阶 · JEV 判断", @"回复风格", @"诊断与帮助"][section];
 }
 - (NSString *)tableView:(__unused UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) return @"聊天输入框上方开启“帮我回复”。上下文可核对读取内容；设置随时可打开。回到后台会关闭建议并清空历史缓存。";
+    if (section == 0) return @"自动转写仅在当前聊天内对可见语音触发微信转文字；开启后微信会处理语音，是否联网由微信决定。建议栏的语音转写文字才会进入模型上下文。回到后台会关闭建议并清空历史缓存。";
     if (section == 1 && self.sourceChoice.selectedSegmentIndex == 0) return [RPBuiltinProviderConfig(self.builtinProvider)[@"genKey"] length] ? [NSString stringWithFormat:@"内置服务共用每日 30 次，今日已用 %lu 次。测试连接不计次，北京时间零点重置。",(unsigned long)RPUsageCount()] : @"此内置服务缺少打包密钥，请切换服务，或重新打包。";
     if (section == 1) return @"可填写 HTTPS 根地址、版本前缀或与协议匹配的完整接口地址。测试连接会使用当前设置发送固定文本，服务商可能计费。";
     if (section == 2) return @"启用后，聊天上下文会发给此处配置的 JEV 接口进行判断和排序。测试会使用当前填写的接口、模型和 Key 发送固定测试文本，无需先保存或开启。";
@@ -658,7 +708,8 @@ static NSString *RPPrivacyDeclaration(void) {
         [NSLayoutConstraint activateConstraints:@[[field.leadingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.leadingAnchor],[field.trailingAnchor constraintEqualToAnchor:cell.contentView.layoutMarginsGuide.trailingAnchor],[field.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:8],[field.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-8]]];
         return cell;
     }
-    if (path.section == 0) { cell.textLabel.text = @"从聊天建议栏的齿轮打开设置"; cell.textLabel.numberOfLines=0; }
+    if (path.section == 0 && path.row == 0) { cell.textLabel.text = @"从聊天建议栏的齿轮打开设置"; cell.textLabel.numberOfLines=0; }
+    else if (path.section == 0 && path.row == 1) { cell.textLabel.text=@"自动转写当前聊天语音"; cell.textLabel.numberOfLines=0; cell.accessoryView=self.autoVoiceTranscription; }
     else if (path.section == 2 && path.row == 0) { cell.textLabel.text = @"启用 JEV 判断与排序"; cell.accessoryView = self.judgeEnabled; }
     else if (path.section == 2 && path.row == 4) {
         cell.textLabel.text=self.judgeTestStatus ?: @"测试 JEV 连接";
@@ -1067,8 +1118,9 @@ static NSDictionary *RPConfigWithStyle(NSDictionary *config, NSString *session) 
     [self updateInline:window modal:pluginModal];
     for (UITextView *editor in RPEditors(chat.view)) if (editor.isFirstResponder) self.focused = editor;
 }
-- (NSDictionary *)capture:(UIViewController *)chat {
-    NSDictionary *snapshot=RPSnapshot(chat);
+- (NSDictionary *)capture:(UIViewController *)chat { return [self capture:chat allowAutoVoice:NO]; }
+- (NSDictionary *)capture:(UIViewController *)chat allowAutoVoice:(BOOL)allowAutoVoice {
+    NSDictionary *snapshot=RPSnapshot(chat,allowAutoVoice);
     NSString *session=RPSession(chat);
     if (!session.length) return snapshot;
     if (!self.histories[session] && self.histories.count>=3) [self.histories removeAllObjects];
@@ -1195,7 +1247,7 @@ static NSDictionary *RPConfigWithStyle(NSDictionary *config, NSString *session) 
     NSTimeInterval scanInterval=self.inlineEnabled && !self.inlineBusy ? 0.5 : 1;
     if (now-self.lastScan>=scanInterval) {
         self.lastScan=now;
-        NSDictionary *snapshot=[self capture:self.chat]; self.messageSummary=snapshot[@"summary"];
+        NSDictionary *snapshot=[self capture:self.chat allowAutoVoice:!self.inlineBusy]; self.messageSummary=snapshot[@"summary"];
         NSString *context=RPReplyStateFingerprint(snapshot[@"messages"],RPSession(self.chat));
         if (![context isEqual:self.contextFingerprint]) {
             self.contextFingerprint=context; self.contextChangedAt=now;
@@ -1370,6 +1422,7 @@ static NSDictionary *RPConfigWithStyle(NSDictionary *config, NSString *session) 
         [presenter.navigationController.viewControllers.firstObject isKindOfClass:RPSettings.class]) return;
     RPSettings *settings = [[RPSettings alloc] initWithStyle:UITableViewStyleInsetGrouped];
     settings.edgesForExtendedLayout=UIRectEdgeNone;
+    settings.session=RPSession(self.chat);
     settings.diagnostics = [self report];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settings];
     if(unlock) {
@@ -1472,6 +1525,7 @@ static NSDictionary *RPConfigWithStyle(NSDictionary *config, NSString *session) 
     NSMutableString *preview = [NSMutableString stringWithFormat:@"【本次将发送】\n按当前聊天内容预览；生成前消息若有变化，会重新筛选。\n\n%@\n\n【本机已读取的消息】\n会话标识：%@\n当前会话已加载并累积的支持消息，最多160条；不是完整历史。退出后台清空。\n%@\n\n", outgoing.length ? outgoing : @"暂无可用上下文",session ?: @"未识别",snapshot[@"summary"]];
     NSDateFormatter *format = [NSDateFormatter new]; format.dateFormat = @"MM-dd HH:mm:ss";
     for (NSDictionary *record in snapshot[@"messages"]) {
+        if (!RPMessageHasContext(record)) continue;
         NSString *role = @"角色未知";
         BOOL group = [session hasSuffix:@"@chatroom"];
         if (session.length) role = [record[@"from"] isEqual:session] ? @"对方" : @"我";

@@ -28,7 +28,7 @@ xcrun clang -isysroot "$SDK" -target arm64-apple-ios14.0 \
   -I "$header_dir" -dynamiclib -fobjc-arc -fmodules -fmodules-cache-path=dist/clang-module-cache -Wall -Wextra -Werror \
   -O2 -framework UIKit -framework Foundation -framework Security -framework Vision -framework ImageIO -framework NaturalLanguage \
   -install_name "@rpath/${LIBRARY##*/}" \
-  Sources/ReplyProbe.m Sources/RPJevClient.m Sources/RPFeatures.m Sources/RPMedia.m Sources/RPReplyBar.m -o "$LIBRARY"
+  Sources/ReplyProbe.m Sources/RPJevClient.m Sources/RPFeatures.m Sources/RPMedia.m Sources/RPVoice.m Sources/RPVoiceAuto.m Sources/RPReplyBar.m -o "$LIBRARY"
 /usr/bin/codesign --force --sign - --timestamp=none "$LIBRARY"
 /usr/bin/codesign --verify --strict "$LIBRARY"
 /usr/bin/otool -L "$LIBRARY"
