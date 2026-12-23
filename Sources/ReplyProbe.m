@@ -10,7 +10,7 @@
 #import "RPReplyBar.h"
 #import "RPBuiltinConfig.h"
 
-static NSString *const RPVersion = @"0.8.29";
+static NSString *const RPVersion = @"0.8.30";
 static NSString *const RPAntDigitalBase = @"https://maas-api.antdigital.com/v1";
 static NSString *const RPDefaultJevURL = @"https://jevmodel.org/v1/systemone";
 static NSString *const RPDefaultJevModel = @"jev-latest";
