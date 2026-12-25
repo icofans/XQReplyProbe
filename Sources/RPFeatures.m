@@ -228,6 +228,7 @@ NSString *RPLinkText(NSString *xml) {
     if (![@[@"https",@"http"] containsObject:parts.scheme.lowercaseString] || !parts.host.length || parts.user.length || parts.password.length) return nil;
     return [NSString stringWithFormat:@"[链接卡片，未抓取网页] %@\n%@\n%@",delegate.values[@"title"] ?: @"",delegate.values[@"des"] ?: @"",url];
 }
+const NSUInteger RPUsageLimit=50;
 static NSString *RPUsageDay(void) {
     NSDateFormatter *f=[NSDateFormatter new]; f.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     f.timeZone=[NSTimeZone timeZoneWithName:@"Asia/Shanghai"]; f.dateFormat=@"yyyy-MM-dd";
@@ -239,7 +240,7 @@ BOOL RPReserveUsage(BOOL builtin, NSString **token) {
     if (!builtin) return YES;
     NSString *day=RPUsageDay(); NSUInteger pending=0;
     for (NSString *d in RPReservations().allValues) if ([d isEqual:day]) pending++;
-    if (RPUsageCount()+pending >= 30) return NO;
+    if (RPUsageCount()+pending >= RPUsageLimit) return NO;
     NSString *value=NSUUID.UUID.UUIDString; RPReservations()[value]=day; if (token) *token=value; return YES;
 }
 void RPFinishUsage(NSString *token, BOOL success) {

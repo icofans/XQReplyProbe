@@ -244,7 +244,7 @@ static NSString *RPNetworkPhase(NSDate *start, NSDate *end) {
         completion(@[],@"当前内置服务未配置 Key，请在设置切换内置服务或选择自定义。"); return;
     }
     NSString *token=nil;
-    if (!RPReserveUsage([self.config[@"builtin"] boolValue],&token)) { completion(@[],@"今日免费已用完（30/30）。解锁畅聊：在设置切换自定义接口。平台用量以服务商为准。"); return; }
+    if (!RPReserveUsage([self.config[@"builtin"] boolValue],&token)) { completion(@[],[NSString stringWithFormat:@"今日免费已用完（%lu/%lu）。解锁畅聊：在设置切换自定义接口。平台用量以服务商为准。",(unsigned long)RPUsageLimit,(unsigned long)RPUsageLimit]); return; }
     self.usageToken=token;
     self.analyzing=YES;
     [self analyzeUnmetered:conversation completion:^(NSArray *replies, NSString *status) {

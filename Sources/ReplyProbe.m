@@ -10,7 +10,7 @@
 #import "RPReplyBar.h"
 #import "RPBuiltinConfig.h"
 
-static NSString *const RPVersion = @"0.8.30";
+static NSString *const RPVersion = @"0.8.31";
 static NSString *const RPAntDigitalBase = @"https://maas-api.antdigital.com/v1";
 static NSString *const RPDefaultJevURL = @"https://jevmodel.org/v1/systemone";
 static NSString *const RPDefaultJevModel = @"jev-latest";
@@ -542,7 +542,7 @@ static NSString *RPPrivacyDeclaration(void) {
     self.heroTitle.accessibilityTraits|=UIAccessibilityTraitHeader;
     [hero addSubview:self.heroTitle];
     self.heroDetail=[UILabel new];
-    self.heroDetail.text=[NSString stringWithFormat:@"XQReplyProbe v%@ · %@", RPVersion, RPHasBuiltinService() ? @"内置每日 30 次，自定义无插件次数限制" : @"使用自定义模型接口"];
+    self.heroDetail.text=[NSString stringWithFormat:@"XQReplyProbe v%@ · %@", RPVersion, RPHasBuiltinService() ? [NSString stringWithFormat:@"内置每日 %lu 次，自定义无插件次数限制",(unsigned long)RPUsageLimit] : @"使用自定义模型接口"];
     self.heroDetail.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     self.heroDetail.adjustsFontForContentSizeCategory=YES;
     self.heroDetail.textColor=UIColor.secondaryLabelColor;
@@ -635,7 +635,7 @@ static NSString *RPPrivacyDeclaration(void) {
 }
 - (NSString *)tableView:(__unused UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) return @"自动转写仅在当前聊天内对可见语音触发微信转文字；开启后微信会处理语音，是否联网由微信决定。建议栏的语音转写文字才会进入模型上下文。回到后台会关闭建议并清空历史缓存。";
-    if (section == 1 && self.sourceChoice.selectedSegmentIndex == 0) return [RPBuiltinProviderConfig(self.builtinProvider)[@"genKey"] length] ? [NSString stringWithFormat:@"内置服务共用每日 30 次，今日已用 %lu 次。测试连接不计次，北京时间零点重置。",(unsigned long)RPUsageCount()] : @"此内置服务缺少打包密钥，请切换服务，或重新打包。";
+    if (section == 1 && self.sourceChoice.selectedSegmentIndex == 0) return [RPBuiltinProviderConfig(self.builtinProvider)[@"genKey"] length] ? [NSString stringWithFormat:@"内置服务共用每日 %lu 次，今日已用 %lu 次。测试连接不计次，北京时间零点重置。",(unsigned long)RPUsageLimit,(unsigned long)RPUsageCount()] : @"此内置服务缺少打包密钥，请切换服务，或重新打包。";
     if (section == 1) return @"可填写 HTTPS 根地址、版本前缀或与协议匹配的完整接口地址。测试连接会使用当前设置发送固定文本，服务商可能计费。";
     if (section == 2) return @"启用后，聊天上下文会发给此处配置的 JEV 接口进行判断和排序。测试会使用当前填写的接口、模型和 Key 发送固定测试文本，无需先保存或开启。";
     if (section == 3) return @"通用语气偏好适用于所有会话。在聊天建议栏可另选当前会话的风格，下次生成时生效。";
@@ -1055,7 +1055,7 @@ static NSDictionary *RPConfigWithStyle(NSDictionary *config, NSString *session) 
 }
 - (void)refreshUsage {
     if([NSUserDefaults.standardUserDefaults boolForKey:@"rp.useBuiltin"]) {
-        [self.replyBar setUsageText:[NSString stringWithFormat:@"用量 %lu/30",(unsigned long)RPUsageCount()]];
+        [self.replyBar setUsageText:[NSString stringWithFormat:@"用量 %lu/%lu",(unsigned long)RPUsageCount(),(unsigned long)RPUsageLimit]];
     } else {
         [self.replyBar setUsageText:nil];
     }
@@ -1586,9 +1586,13 @@ static NSDictionary *RPConfigWithStyle(NSDictionary *config, NSString *session) 
 
 __attribute__((constructor)) static void RPInitialize(void) {
     @autoreleasepool {
-        if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.tencent.xin"]) return;
-        os_log(OS_LOG_DEFAULT, "XQReplyProbe %{public}@ constructor loaded", RPVersion);
         dispatch_async(dispatch_get_main_queue(), ^{
+            Class chatClass=NSClassFromString(@"BaseMsgContentViewController");
+            if (![chatClass isSubclassOfClass:UIViewController.class] || !NSClassFromString(@"CMessageWrap")) {
+                os_log_info(OS_LOG_DEFAULT, "XQReplyProbe %{public}@ skipped: WeChat runtime not recognized", RPVersion);
+                return;
+            }
+            os_log(OS_LOG_DEFAULT, "XQReplyProbe %{public}@ constructor loaded", RPVersion);
             static RPProbe *probe;
             probe = [RPProbe new];
             [probe start];

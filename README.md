@@ -4,6 +4,8 @@ XQReplyProbe 是一个非官方的 iOS 微信 AI 回复建议插件。它按会�
 
 ## 使用
 
+插件通过微信的运行时类识别宿主，不要求固定 Bundle ID。修改 Bundle ID 后仍需确认动态库实际加载；第三方签名工具和微信版本的兼容性以真机验证为准。
+
 1. 用完整 Xcode 在 Mac 上运行 `bash build.sh --public`（另需 Python 3）。产物在 `dist/public/XQReplyProbe.dylib`，目标架构为 iOS arm64，最低构建目标为 iOS 14；不代表每个微信版本均已验证。
 2. 打开聊天建议栏的设置，在「模型服务」选择「自定义」，填写 HTTPS 地址、模型、API Key 和对应的 Chat Completions 或 Responses 协议。先点「测试连接」，再保存。公开构建不内置 Key。
 3. 在聊天中开启 AI 回复建议。点「上下文」可检查将发送的选段；点「换一批」可重新生成。默认「自然」风格请求 2～3 条，实际展示接口返回的有效候选。

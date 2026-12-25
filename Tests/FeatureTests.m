@@ -91,11 +91,12 @@ int main(void) { @autoreleasepool {
     NSString *key=[@"rp.usage." stringByAppendingString:[f stringFromDate:NSDate.date]];
     NSUserDefaults *d=NSUserDefaults.standardUserDefaults; id saved=[d objectForKey:key]; [d removeObjectForKey:key];
     NSString *token=nil; Check(RPReserveUsage(YES,&token),@"reserve builtin"); RPFinishUsage(token,NO); Check(RPUsageCount()==0,@"failed/cancelled not charged");
-    for(NSUInteger i=0;i<29;i++) { token=nil; Check(RPReserveUsage(YES,&token),@"reserve success"); RPFinishUsage(token,YES); RPFinishUsage(token,YES); }
-    Check(RPUsageCount()==29,@"count once per generation");
-    token=nil; Check(RPReserveUsage(YES,&token),@"reserve 30th"); NSString *other=nil;
+    Check(RPUsageLimit==50,@"daily builtin limit is 50");
+    for(NSUInteger index=0;index<49;index++) { token=nil; Check(RPReserveUsage(YES,&token),@"reserve success"); RPFinishUsage(token,YES); RPFinishUsage(token,YES); }
+    Check(RPUsageCount()==49,@"count once per generation");
+    token=nil; Check(RPReserveUsage(YES,&token),@"reserve 50th"); NSString *other=nil;
     Check(!RPReserveUsage(YES,&other),@"pending reservation blocks overflow");
-    RPFinishUsage(token,YES); Check(RPUsageCount()==30,@"daily quota reached"); Check(!RPReserveUsage(YES,&other),@"31st refused");
+    RPFinishUsage(token,YES); Check(RPUsageCount()==50,@"daily quota reached"); Check(!RPReserveUsage(YES,&other),@"51st refused");
     Check(RPReserveUsage(NO,&other),@"custom unlimited by plugin");
     if(saved) [d setObject:saved forKey:key]; else [d removeObjectForKey:key];
     NSLog(@"%lu feature checks passed",(unsigned long)checks);

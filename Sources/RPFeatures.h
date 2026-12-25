@@ -12,3 +12,4 @@ FOUNDATION_EXPORT NSString *RPLinkText(NSString *xml);
 FOUNDATION_EXPORT BOOL RPReserveUsage(BOOL builtin, NSString **token);
 FOUNDATION_EXPORT void RPFinishUsage(NSString *token, BOOL success);
 FOUNDATION_EXPORT NSUInteger RPUsageCount(void);
+FOUNDATION_EXPORT const NSUInteger RPUsageLimit;
